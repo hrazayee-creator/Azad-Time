@@ -140,6 +140,15 @@ details.sec[open] summary i{transform:rotate(-90deg)}
 #modal.on{display:flex}
 #modal .sheet{width:100%;max-width:560px;max-height:90vh;overflow:auto;background:rgba(18,25,64,.96);border:1px solid var(--bd);border-radius:26px 26px 0 0;padding:18px 18px 28px}
 .pv img{width:100%;border-radius:10px;margin-bottom:12px;background:#fff;display:block}
+.seg{display:flex;gap:4px;padding:4px;margin-bottom:12px;background:rgba(255,255,255,.07);border:1px solid var(--bd);border-radius:18px}
+.seg button{flex:1;background:transparent;border:0;padding:10px 6px;border-radius:14px;color:var(--mut);font-size:13.5px}
+.seg button.on{background:linear-gradient(135deg,#5b7bff,#22d3c5);color:#fff;font-weight:600;box-shadow:0 6px 18px rgba(60,120,255,.3)}
+.dpk{width:100%;justify-content:space-between;padding:12px 14px;font-size:14px}
+.dpk svg{color:var(--acc2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.chip{padding:7px 12px;border-radius:12px;font-size:12.5px;color:var(--mut)}
+.chip.on{color:#fff;border-color:var(--acc);background:rgba(123,140,255,.18)}
+.rng-info{margin-top:12px;text-align:center}
 .hide{display:none!important}
 #printArea{display:none}
 @media print{
@@ -205,6 +214,7 @@ const IC={
  lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
  edit:'<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
  print:'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/>',
+ cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
  building:'<path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 9h5a1 1 0 0 1 1 1v11M2 21h20M8 8h2M8 12h2M8 16h2"/>'
 };
 const ic=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -222,12 +232,13 @@ const keyParts=k=>k.split('-').map(Number);
 const keyLabel=k=>{const[y,m,d]=keyParts(k);return `${faS(d)} ${MN[m-1]} ${faS(y)}`};
 
 /* ====== داده ====== */
-const APP_VER='۵٫۲';
+const APP_VER='۵٫۳';
 const KEY='attend_pwa_v1';
 const DEF={name:'',center:'',logo:'',start:'08:00',end:'16:00',breakMin:0,grace:10,otMin:15,offDays:[6],autoAbsent:true,preOT:false,netting:false,since:'',wageType:'monthly',wage:0,baseDays:30,otRate:0,otUnit:'h',offRate:0,defRate:0,defUnit:'h',insPct:0,folderName:'',lastBackup:0};
 let db;
 function load(){try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}db=db||{};db.s=Object.assign({},DEF,db.s||{});db.rec=db.rec||{};db.adj=db.adj||{};db.hol=db.hol||[];db.auth=db.auth||{};db.notes=db.notes||[];
- if(!db.s.since){const ks=Object.keys(db.rec).sort();db.s.since=ks[0]||todayKey()}}
+ if(!db.s.since){const ks=Object.keys(db.rec).sort();db.s.since=ks[0]||todayKey()}
+ for(const k in db.rec)if(db.rec[k]&&db.rec[k].type==='holiday'&&!db.hol.includes(k))db.hol.push(k)}
 load();
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('حافظه گوشی پر است؛ ذخیره نشد')}};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
@@ -246,14 +257,21 @@ function span(r){
 }
 const UM={h:1,m:60,s:3600};
 const TYPES={work:'کار',leaveP:'مرخصی با حقوق',leaveU:'مرخصی بدون حقوق',sick:'استعلاجی',mission:'ماموریت',holiday:'تعطیل رسمی',absent:'غیبت'};
-function calcMonth(y,m){
+const newT=()=>({raw:0,worked:0,reg:0,ot:0,otOff:0,def:0,credit:0,expected:0,present:0,absent:0,leaveP:0,leaveU:0,sick:0,mission:0,hol:0,incomplete:0,late:0,workDays:0});
+const addDays=(k,n)=>{const[y,m,d]=keyParts(k),g=j2g(y,m,d),t=new Date(Date.UTC(g[0],g[1]-1,g[2]+n));return K(...g2j(t.getUTCFullYear(),t.getUTCMonth()+1,t.getUTCDate()))};
+const prevKey=()=>addDays(todayKey(),-1);
+// شیفت شبانه: دیروز ورود دارد، هنوز شیفت بعدی شروع نشده → هنوز در حال کار است
+const ongoingPrev=k=>isOvernight()&&k===prevKey()&&toMin(nowT())<toMin(db.s.start);
+// محاسبه روزهای یک ماه که داخل بازه [lo,hi] هستند
+function calcDays(y,m,lo,hi){
  const s=db.s,N=mlen(y,m),tk=todayKey(),daily=dailyMin(),days=[];
- const T={raw:0,worked:0,reg:0,ot:0,otOff:0,def:0,credit:0,expected:0,present:0,absent:0,leaveP:0,leaveU:0,sick:0,mission:0,hol:0,incomplete:0,late:0,workDays:0};
+ const T=newT();
  for(let d=1;d<=N;d++){
-  const key=K(y,m,d),wd=weekday(y,m,d),rec=db.rec[key];
+  const key=K(y,m,d);if(key<lo||key>hi)continue;
+  const wd=weekday(y,m,d),rec=db.rec[key];
   const type=rec?(rec.type||'work'):null;
   const off=s.offDays.includes(wd)||db.hol.includes(key)||type==='holiday';
-  const o={key,d,wd,off,rec,worked:0,ot:0,def:0,credit:0,st:'',late:0,bad:false};
+  const o={key,y,m,d,wd,off,rec,worked:0,ot:0,def:0,credit:0,st:'',late:0,bad:false};
   if(!off){T.expected+=daily;T.workDays++}
   const noRec=!rec||(type==='work'&&!rec.in&&!rec.out);
   if(!noRec&&type==='work'){
@@ -266,7 +284,7 @@ function calcMonth(y,m){
      T.reg+=w-o.ot;
      const l=toMin(rec.in)-toMin(s.start);if(!isOvernight()&&l>s.grace&&l<720){o.late=l;T.late+=l}
     }
-   }else if(key<tk){ // ورود دارد، خروج ندارد، روز گذشته
+   }else if(key<tk&&!ongoingPrev(key)){ // ورود دارد، خروج ندارد، روز گذشته
     o.st='ثبت ناقص';o.bad=true;T.incomplete++;if(!off){o.def=daily;T.def+=daily;T.raw-=daily}
    }else o.st='در حال کار';
   }else if(!noRec){
@@ -282,12 +300,30 @@ function calcMonth(y,m){
   days.push(o);
  }
  if(s.netting&&s.wageType==='monthly'){const net=Math.round(T.raw);T.ot=net>0?net:0;T.def=net<0?-net:0}
- return{days,T,daily,y,m}
+ return{days,T,cnt:days.length,N}
+}
+function calcMonth(y,m){
+ const R=calcDays(y,m,'0','9');
+ return{days:R.days,T:R.T,daily:dailyMin(),y,m,parts:[{y,m,cnt:R.N,N:R.N,full:true}]}
+}
+// گزارش بازه دلخواه (از تاریخ تا تاریخ؛ هر دو روز شامل می‌شوند)
+function calcRange(from,to){
+ const[fy,fm]=keyParts(from),[ty,tm]=keyParts(to),T=newT(),days=[],parts=[];
+ let y=fy,m=fm;
+ while(y*100+m<=ty*100+tm){
+  const R=calcDays(y,m,from,to);days.push(...R.days);
+  for(const k in T)T[k]+=R.T[k];
+  if(R.cnt)parts.push({y,m,cnt:R.cnt,N:R.N,full:R.cnt===R.N});
+  m++;if(m>12){m=1;y++}
+ }
+ return{days,T,daily:dailyMin(),from,to,range:true,parts}
 }
 function salary(R){
- const s=db.s,T=R.T,dh=R.daily/60,ym=R.y+'-'+pad(R.m),adj=db.adj[ym]||[];
- const wage=+s.wage||0;let hourly,base,defAmt=0;
- if(s.wageType==='monthly'){hourly=wage/((+s.baseDays||30)*dh);base=wage}
+ const s=db.s,T=R.T,dh=R.daily/60,adj=[];
+ // پاداش/کسورات ماهانه فقط برای ماه‌های کامل داخل بازه لحاظ می‌شود
+ R.parts.forEach(p=>{if(p.full){const ym=p.y+'-'+pad(p.m);(db.adj[ym]||[]).forEach((a,i)=>adj.push(Object.assign({},a,{ym,i})))}});
+ const wage=+s.wage||0,bd=+s.baseDays||30;let hourly,base,defAmt=0;
+ if(s.wageType==='monthly'){hourly=wage/(bd*dh);base=R.parts.reduce((x,p)=>x+(p.full?wage:Math.min(wage,wage/bd*p.cnt)),0)}
  else{hourly=wage;base=(T.reg+T.credit)/60*hourly}
  const rOt=+s.otRate>0?+s.otRate*UM[s.otUnit||'h']:hourly,rOff=+s.offRate>0?+s.offRate:hourly,rDef=+s.defRate>0?+s.defRate*UM[s.defUnit||'h']:hourly;
  if(s.wageType==='monthly')defAmt=T.def/60*rDef;
@@ -350,15 +386,22 @@ async function delNote(id){if(!await confirmPin('حذف یادداشت'))return;
 /* ====== ثبت ورود و خروج (از صفحه قفل) ====== */
 let lastPunch=0;
 function ensureWork(k){const r=db.rec[k]||(db.rec[k]={type:'work'});r.type='work';return r}
+// شیفت شبانه: خروجِ بعد از نیمه‌شب باید روی رکورد دیروز ثبت شود
+function punchKey(){
+ const k=todayKey();if(!isOvernight())return k;
+ const t=db.rec[k]||{};if(t.in||(t.type&&t.type!=='work'))return k;
+ const pk=prevKey(),p=db.rec[pk];
+ return(p&&(!p.type||p.type==='work')&&p.in&&!p.out&&toMin(nowT())<toMin(db.s.start))?pk:k;
+}
 function punchState(){
- const r=db.rec[todayKey()]||{};
+ const r=db.rec[punchKey()]||{};
  if(r.type&&r.type!=='work')return{t:'امروز: '+TYPES[r.type],c:'done',s:''};
  if(!r.in)return{t:'ثبت ورود',c:'',s:'ورود امروز هنوز ثبت نشده'};
  if(!r.out)return{t:'ثبت خروج',c:'out',s:'ورود: '+t12(r.in)};
  return{t:'ورود و خروج امروز ثبت شد',c:'done',s:'ورود '+t12(r.in)+' — خروج '+t12(r.out)};
 }
 function punch(){
- const k=todayKey(),old=db.rec[k]||{};
+ const k=punchKey(),old=db.rec[k]||{};
  if(old.type&&old.type!=='work')return;
  if(old.in&&old.out)return;
  if(Date.now()-lastPunch<5000)return;lastPunch=Date.now();
@@ -368,33 +411,77 @@ function punch(){
 }
 
 /* ====== گزارشات ====== */
+let rep={mode:'month',from:'',to:''};
+(()=>{const[y,m]=todayJ();rep.from=K(y,m,1);rep.to=todayKey()})();
+const curR=()=>rep.mode==='range'?calcRange(rep.from,rep.to):calcMonth(vm.y,vm.m);
+const repLabel=()=>rep.mode==='range'?`از ${keyLabel(rep.from)} تا ${keyLabel(rep.to)}`:`${MN[vm.m-1]} ${faS(vm.y)}`;
+const repFile=()=>rep.mode==='range'?`attendance-${rep.from}_to_${rep.to}.pdf`:`attendance-${vm.y}-${pad(vm.m)}.pdf`;
 function monthStep(n){let{y,m}=vm;m+=n;if(m>12){m=1;y++}if(m<1){m=12;y--}vm={y,m};render();scrollTo(0,0)}
+function setMode(md){rep.mode=md;render();scrollTo(0,0)}
+function setPreset(p){
+ const[ty,tm]=todayJ(),tk=todayKey();
+ if(p==='cur'){rep.from=K(ty,tm,1);rep.to=K(ty,tm,mlen(ty,tm))}
+ else if(p==='prev'){let y=ty,m=tm-1;if(m<1){m=12;y--}rep.from=K(y,m,1);rep.to=K(y,m,mlen(y,m))}
+ else if(p==='7'){rep.from=addDays(tk,-6);rep.to=tk}
+ else if(p==='30'){rep.from=addDays(tk,-29);rep.to=tk}
+ else if(p==='year'){rep.from=K(ty,1,1);rep.to=tk}
+ renderKeep()}
+function pickRange(w){
+ const[y,m,d]=keyParts(rep[w]),ty=todayJ()[0],ys=[];
+ for(let v=Math.min(ty-6,y);v<=Math.max(ty+1,y);v++)ys.push(v);
+ openModal(`<h2>${ic('cal',18)} ${w==='from'?'از تاریخ':'تا تاریخ'}</h2>
+ <div class="row"><select id="ry">${ys.map(v=>`<option value="${v}" ${v===y?'selected':''}>${faS(v)}</option>`).join('')}</select>
+ <select id="rm">${MN.map((n,i)=>`<option value="${i+1}" ${i+1===m?'selected':''}>${n}</option>`).join('')}</select>
+ <select id="rd">${Array.from({length:31},(_,i)=>`<option value="${i+1}" ${i+1===d?'selected':''}>${faS(i+1)}</option>`).join('')}</select></div>
+ <button class="pri" style="width:100%;margin-top:16px" onclick="saveRange('${w}')">تأیید</button>`);
+}
+function saveRange(w){
+ const y=+$('#ry').value,m=+$('#rm').value,d=Math.min(+$('#rd').value,mlen(y,m));
+ rep[w]=K(y,m,d);
+ if(rep.from>rep.to){if(w==='from')rep.to=rep.from;else rep.from=rep.to;toast('بازه اصلاح شد: «از» نمی‌تواند بعد از «تا» باشد')}
+ closeModal();renderKeep()}
+function dayLbl(o,R,long){
+ const w=long?WD[o.wd]:WD[o.wd].slice(0,3);
+ if(!R.range)return `${faS(o.d)} ${w}`;
+ const yr=R.from.slice(0,4)!==R.to.slice(0,4)?faS(String(o.y).slice(-2))+'/':'';
+ return `${yr}${faS(o.m)}/${faS(o.d)} ${w}`}
 function diffCell(o){return o.ot?`<span class=pos>اضافه ${fmtS(o.ot)}</span>`:o.def?`<span class=neg>کسر ${fmtS(o.def)}</span>`:''}
 function viewReport(){
- const R=calcMonth(vm.y,vm.m),T=R.T,S=salary(R),s=db.s;
+ const R=curR(),T=R.T,S=salary(R),s=db.s,isR=!!R.range;
  const rows=R.days.map(o=>{const r=o.rec;
-  return`<tr class="${o.off?'off':''} ${o.bad?'bad':''}" onclick="editDay('${o.key}')"><td>${faS(o.d)} ${WD[o.wd].slice(0,3)}</td><td>${o.st||'—'}${o.late?`<br><span class=mut>تاخیر ${fmtS(o.late)}</span>`:''}</td><td>${r&&r.in?t12(r.in):'—'}</td><td>${r&&r.out?t12(r.out):'—'}</td><td>${o.worked?fmtS(o.worked):o.credit?fmtS(o.credit):'—'}</td><td>${diffCell(o)}</td></tr>`}).join('');
+  return`<tr class="${o.off?'off':''} ${o.bad?'bad':''}" onclick="editDay('${o.key}')"><td>${dayLbl(o,R)}</td><td>${o.st||'—'}${o.late?`<br><span class=mut>تاخیر ${fmtS(o.late)}</span>`:''}</td><td>${r&&r.in?t12(r.in):'—'}</td><td>${r&&r.out?t12(r.out):'—'}</td><td>${o.worked?fmtS(o.worked):o.credit?fmtS(o.credit):'—'}</td><td>${diffCell(o)}</td></tr>`}).join('');
  const kv=(a,b,c='')=>`<div class="kv"><span>${a}</span><span class="${c}">${b}</span></div>`;
- return`<div class="mn"><button onclick="monthStep(-1)">${ic('chevR',18)}</button><b>${MN[vm.m-1]} ${faS(vm.y)}</b><button onclick="monthStep(1)">${ic('chevL',18)}</button></div>
+ const chip=(k,l)=>`<button class="chip" onclick="setPreset('${k}')">${l}</button>`;
+ const picker=isR?`<div class="glass"><div class="row"><div><label style="margin-top:0">از تاریخ</label><button class="dpk" onclick="pickRange('from')"><span>${keyLabel(rep.from)}</span>${ic('cal',18)}</button></div>
+   <div><label style="margin-top:0">تا تاریخ</label><button class="dpk" onclick="pickRange('to')"><span>${keyLabel(rep.to)}</span>${ic('cal',18)}</button></div></div>
+   <div class="chips">${chip('cur','این ماه')}${chip('prev','ماه قبل')}${chip('7','۷ روز اخیر')}${chip('30','۳۰ روز اخیر')}${chip('year','از اول سال')}</div>
+   <div class="mut rng-info">بازه انتخابی: ${faS(R.days.length)} روز (هر دو روز ابتدا و انتها شامل می‌شوند)</div></div>`
+  :`<div class="mn"><button onclick="monthStep(-1)">${ic('chevR',18)}</button><b>${MN[vm.m-1]} ${faS(vm.y)}</b><button onclick="monthStep(1)">${ic('chevL',18)}</button></div>`;
+ const partial=isR&&R.parts.some(p=>!p.full);
+ return`<div class="seg"><button class="${isR?'':'on'}" onclick="setMode('month')">ماهانه</button><button class="${isR?'on':''}" onclick="setMode('range')">بازه دلخواه (از – تا)</button></div>
+ ${picker}
  ${headCard()}
  ${T.incomplete?`<div class="warn">${faS(T.incomplete)} روز فقط ورود دارد و خروج ثبت نشده؛ برای این روزها کسر کار کامل حساب شده است. روی آن روز در جدول بزنید و خروج را وارد کنید.</div>`:''}
+ ${!R.days.length?`<div class="warn">در این بازه روزی وجود ندارد.</div>`:''}
  <div class="glass"><h2>${ic('chart',18)} خلاصه کارکرد</h2><div class="grid">
   <div class="stat"><small>ساعت موظفی</small><b>${fmt(T.expected)}</b></div>
   <div class="stat"><small>کارکرد واقعی</small><b>${fmt(T.worked)}</b></div>
   <div class="stat"><small>اضافه‌کار</small><b class="pos">${fmt(T.ot+T.otOff)}</b></div>
   <div class="stat"><small>کسر کار</small><b class="neg">${fmt(T.def)}</b></div></div>
-  <div style="margin-top:10px">${kv('موظفی روزانه',fmt(R.daily))}${kv('روزهای کاری ماه',faS(T.workDays))}${kv('روز حضور',faS(T.present))}${kv('غیبت',faS(T.absent),T.absent?'neg':'')}
+  <div style="margin-top:10px">${kv('موظفی روزانه',fmt(R.daily))}${kv(isR?'روزهای کاری بازه':'روزهای کاری ماه',faS(T.workDays))}${kv('روز حضور',faS(T.present))}${kv('غیبت',faS(T.absent),T.absent?'neg':'')}
   ${T.leaveP+T.leaveU?kv('مرخصی',faS(T.leaveP+T.leaveU)+' روز'):''}${T.sick?kv('استعلاجی',faS(T.sick)+' روز'):''}${T.mission?kv('ماموریت',faS(T.mission)+' روز'):''}
-  ${kv('مجموع تاخیر',fmt(T.late))}${s.netting&&s.wageType==='monthly'?kv('تراز ماه (تهاتر)',T.raw>=0?'اضافه '+fmt(T.raw):'کسر '+fmt(-T.raw),T.raw>=0?'pos':'neg'):''}</div></div>
+  ${kv('مجموع تاخیر',fmt(T.late))}${s.netting&&s.wageType==='monthly'?kv(isR?'تراز بازه (تهاتر)':'تراز ماه (تهاتر)',T.raw>=0?'اضافه '+fmt(T.raw):'کسر '+fmt(-T.raw),T.raw>=0?'pos':'neg'):''}</div></div>
  <div class="glass"><h2>${ic('clock',18)} محاسبه حقوق (تومان)</h2>
   ${s.wage?'':'<div class="warn">مبلغ دستمزد در تنظیمات وارد نشده است.</div>'}
+  ${partial&&s.wageType==='monthly'?'<div class="mut" style="margin-bottom:8px">برای ماه‌های ناقص، حقوق پایه به نسبت روزهای بازه (حقوق ÷ روز مبنا × تعداد روز) حساب شده است.</div>':''}
   ${kv('نرخ هر ساعت',money(S.hourly))}
-  ${kv(s.wageType==='monthly'?'حقوق پایه ماهانه':'دستمزد ساعات کارکرد',money(S.base))}
+  ${kv(s.wageType==='monthly'?(isR?'حقوق پایه بازه':'حقوق پایه ماهانه'):'دستمزد ساعات کارکرد',money(S.base))}
   ${kv('اضافه‌کار — '+fmt(T.ot+T.otOff),money(S.otAmt),'pos')}${s.wageType==='monthly'?kv('کسر کار — '+fmt(T.def),money(S.defAmt),S.defAmt?'neg':''):''}
-  ${S.adj.map((a,i)=>`<div class="kv"><span>${esc(a.t)} <button class="x" onclick="delAdj(${i})">${ic('trash',15)}</button></span><span class="${a.k==='add'?'pos':'neg'}">${money(a.amt)}</span></div>`).join('')}
+  ${S.adj.map(a=>`<div class="kv"><span>${esc(a.t)} <button class="x" onclick="delAdj('${a.ym}',${a.i})">${ic('trash',15)}</button></span><span class="${a.k==='add'?'pos':'neg'}">${money(a.amt)}</span></div>`).join('')}
   ${s.insPct?kv('بیمه ('+faS(s.insPct)+'٪)',money(S.ins),'neg'):''}
   <div class="kv tot"><span>خالص قابل پرداخت</span><span>${S.net<0?'−':''}${money(S.net)}</span></div>
-  <button style="width:100%;margin-top:10px" onclick="addAdj()">${ic('plus',18)} پاداش / کسورات / مساعده</button></div>
+  ${isR?`<p class="mut" style="margin:10px 0 0">پاداش و کسورات فقط برای ماه‌های کامل داخل بازه لحاظ می‌شود. برای ثبت یا حذف آن‌ها به نمای «ماهانه» بروید.</p>`
+  :`<button style="width:100%;margin-top:10px" onclick="addAdj()">${ic('plus',18)} پاداش / کسورات / مساعده</button>`}</div>
  <div class="glass"><h2>${ic('dash',18)} جزئیات روزانه <span class="mut">(برای ویرایش روی ردیف بزنید)</span></h2>
   <table><tr><th>روز</th><th>وضعیت</th><th>ورود</th><th>خروج</th><th>کارکرد</th><th>اضافه/کسر</th></tr>${rows}</table></div>
  <div class="glass"><h2>${ic('send',18)} ارسال گزارش</h2>
@@ -407,14 +494,15 @@ function editDay(k){
  <div id="e_w" class="${(r.type||'work')==='work'?'':'hide'}"><div class="row"><div><label>ورود</label><input type="time" id="e_i" value="${r.in||''}"></div><div><label>خروج</label><input type="time" id="e_o" value="${r.out||''}"></div></div>
  <label>استراحت کسر‌شونده این روز (دقیقه) — خالی = طبق تنظیمات</label><input inputmode="numeric" dir="ltr" class="money" oninput="moneyIn(this)" id="e_b" value="${r.brk==null?'':faS(r.brk)}"></div>
  <label>یادداشت</label><input id="e_n" value="${esc(r.note||'')}">
- <div class="row" style="margin-top:16px"><button class="pri" onclick="saveDay('${k}')">ذخیره</button>${db.rec[k]?`<button class="dng" onclick="delDay('${k}')">${ic('trash',17)} حذف رکورد</button>`:''}</div>`);
+ ${db.hol.includes(k)&&(r.type||'work')!=='holiday'?'<p class="mut">این روز در فهرست تعطیلات رسمی است؛ کار در آن اضافه‌کار تعطیلی حساب می‌شود.</p>':''}
+ <div class="row" style="margin-top:16px"><button class="pri" onclick="saveDay('${k}')">ذخیره</button>${db.rec[k]||db.hol.includes(k)?`<button class="dng" onclick="delDay('${k}')">${ic('trash',17)} حذف رکورد</button>`:''}</div>`);
 }
 function saveDay(k){
  const t=$('#e_t').value,r={type:t,note:$('#e_n').value.trim()};
  if(t==='work'){const a=$('#e_i').value,b=$('#e_o').value;if(a)r.in=a;if(b)r.out=b;const br=$('#e_b').value.trim();if(br!=='')r.brk=numOf(br);
   if(r.in&&r.out&&r.in===r.out)return toast('ورود و خروج نباید یکسان باشند')}
- db.rec[k]=r;save();closeModal();render();toast('ذخیره شد')}
-async function delDay(k){if(!await confirmPin('حذف رکورد این روز'))return;delete db.rec[k];save();closeModal();render()}
+ db.rec[k]=r;if(t==='holiday'&&!db.hol.includes(k))db.hol.push(k);save();closeModal();render();toast('ذخیره شد')}
+async function delDay(k){if(!await confirmPin('حذف رکورد این روز'))return;delete db.rec[k];db.hol=db.hol.filter(x=>x!==k);save();closeModal();render()}
 function addAdj(){
  openModal(`<h2>افزودن به حقوق ${MN[vm.m-1]}</h2>
  <label>نوع</label><select id="a_k"><option value="add">افزایشی (پاداش، عیدی، حق مسکن…)</option><option value="sub">کسورات (مساعده، وام، جریمه…)</option></select>
@@ -424,14 +512,14 @@ function addAdj(){
 }
 function saveAdj(){const amt=numOf($('#a_m').value),k=$('#a_k').value,t=$('#a_t').value.trim()||(k==='add'?'پاداش':'کسورات');if(!amt)return toast('مبلغ را وارد کنید');
  const ym=vm.y+'-'+pad(vm.m);(db.adj[ym]=db.adj[ym]||[]).push({k,t,amt});save();closeModal();render()}
-async function delAdj(i){if(!await confirmPin('حذف این مورد از حقوق'))return;db.adj[vm.y+'-'+pad(vm.m)].splice(i,1);save();render()}
+async function delAdj(ym,i){if(!await confirmPin('حذف این مورد از حقوق'))return;if(db.adj[ym])db.adj[ym].splice(i,1);save();render()}
 
 /* ====== ساخت گزارش (تصویر / PDF) ====== */
 function loadImg(src){return new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src})}
 async function buildReport(){
  try{await Promise.race([Promise.all([document.fonts.load('600 30px Vazirmatn'),document.fonts.load('400 30px Vazirmatn')]),new Promise(r=>setTimeout(r,1500))])}catch{}
  const F='Vazirmatn,Tahoma,sans-serif',W=1240,H=1754,M=70,CW=W-2*M;
- const R=calcMonth(vm.y,vm.m),T=R.T,S=salary(R),s=db.s,logo=s.logo?await loadImg(s.logo):null;
+ const R=curR(),T=R.T,S=salary(R),s=db.s,logo=s.logo?await loadImg(s.logo):null;
  const pages=[];let c,x,y;
  const newPage=()=>{c=document.createElement('canvas');c.width=W;c.height=H;x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W,H);x.direction='rtl';pages.push(c);y=M};
  const txt=(t,px,yy,o={})=>{x.font=`${o.w||400} ${o.size||28}px ${F}`;x.fillStyle=o.col||'#111827';x.textAlign=o.al||'right';x.fillText(t,px,yy)};
@@ -444,19 +532,19 @@ async function buildReport(){
  let tx=W-M;
  if(logo){x.save();x.beginPath();x.arc(W-M-75,130,75,0,7);x.clip();x.fillStyle='#fff';x.fillRect(W-M-150,55,150,150);const sc=Math.max(150/logo.width,150/logo.height);x.drawImage(logo,W-M-75-logo.width*sc/2,130-logo.height*sc/2,logo.width*sc,logo.height*sc);x.restore();tx=W-M-185}
  txt(s.center||'گزارش حضور و غیاب',tx,115,{size:50,w:600,col:'#fff'});
- txt(`${s.name||''}  —  ${MN[vm.m-1]} ${faS(vm.y)}`,tx,175,{size:32,col:'#e0e7ff'});
- txt('گزارش حضور و غیاب ماهانه',tx,222,{size:24,col:'#c7d2fe'});
+ txt(s.name||'',tx,175,{size:32,col:'#e0e7ff'});
+ txt(`${R.range?'گزارش حضور و غیاب':'گزارش ماهانه'}  —  ${repLabel()}`,tx,222,{size:26,col:'#c7d2fe'});
  y=300;
  sec('خلاصه کارکرد');
  const bw=(CW-60)/4,bx=i=>W-M-bw-i*(bw+20);
  [['ساعت موظفی',fmt(T.expected),'#111827'],['کارکرد واقعی',fmt(T.worked),'#111827'],['اضافه‌کار',fmt(T.ot+T.otOff),'#047857'],['کسر کار',fmt(T.def),'#b91c1c']].forEach((b,i)=>{rr(bx(i),y,bw,128,22,'#f3f4f6');txt(b[0],bx(i)+bw/2,y+44,{size:24,col:'#6b7280',al:'center'});let fs=40;x.font=`600 ${fs}px ${F}`;while(x.measureText(b[1]).width>bw-24&&fs>18){fs-=2;x.font=`600 ${fs}px ${F}`}txt(b[1],bx(i)+bw/2,y+98,{size:fs,w:600,col:b[2],al:'center'})});
  y+=150;
- kvr('موظفی روزانه',fmt(R.daily));kvr('روزهای کاری ماه',faS(T.workDays));kvr('روز حضور',faS(T.present));kvr('غیبت',faS(T.absent),T.absent?'#b91c1c':'');
+ kvr('موظفی روزانه',fmt(R.daily));kvr(R.range?'روزهای کاری بازه':'روزهای کاری ماه',faS(T.workDays));kvr('روز حضور',faS(T.present));kvr('غیبت',faS(T.absent),T.absent?'#b91c1c':'');
  if(T.leaveP+T.leaveU)kvr('مرخصی',faS(T.leaveP+T.leaveU)+' روز');if(T.sick)kvr('استعلاجی',faS(T.sick)+' روز');if(T.mission)kvr('ماموریت',faS(T.mission)+' روز');
- kvr('مجموع تاخیر',fmt(T.late));if(s.netting&&s.wageType==='monthly')kvr('تراز ماه (تهاتر)',T.raw>=0?'اضافه '+fmt(T.raw):'کسر '+fmt(-T.raw),T.raw>=0?'#047857':'#b91c1c');
+ kvr('مجموع تاخیر',fmt(T.late));if(s.netting&&s.wageType==='monthly')kvr(R.range?'تراز بازه (تهاتر)':'تراز ماه (تهاتر)',T.raw>=0?'اضافه '+fmt(T.raw):'کسر '+fmt(-T.raw),T.raw>=0?'#047857':'#b91c1c');
  sec('محاسبه حقوق (تومان)');
  kvr('نرخ هر ساعت',money(S.hourly));
- kvr(s.wageType==='monthly'?'حقوق پایه ماهانه':'دستمزد ساعات کارکرد',money(S.base));
+ kvr(s.wageType==='monthly'?(R.range?'حقوق پایه بازه':'حقوق پایه ماهانه'):'دستمزد ساعات کارکرد',money(S.base));
  kvr('اضافه‌کار — '+fmt(T.ot+T.otOff),money(S.otAmt),'#047857');
  if(s.wageType==='monthly')kvr('کسر کار — '+fmt(T.def),money(S.defAmt),S.defAmt?'#b91c1c':'');
  S.adj.forEach(a=>kvr(a.t,money(a.amt),a.k==='add'?'#047857':'#b91c1c'));
@@ -470,7 +558,7 @@ async function buildReport(){
   if(y+54>H-110){newPage();head()}
   if(o.off)rr(M,y,CW,52,10,'#f3f4f6');
   const r=o.rec,col=o.bad?'#b91c1c':o.off?'#6b7280':'#111827';
-  const cells=[`${faS(o.d)} ${WD[o.wd]}`,o.st||'—',r&&r.in?t12(r.in):'—',r&&r.out?t12(r.out):'—',o.worked?fmtS(o.worked):o.credit?fmtS(o.credit):'—',o.ot?'اضافه '+fmtS(o.ot):o.def?'کسر '+fmtS(o.def):''];
+  const cells=[dayLbl(o,R,true),o.st||'—',r&&r.in?t12(r.in):'—',r&&r.out?t12(r.out):'—',o.worked?fmtS(o.worked):o.credit?fmtS(o.credit):'—',o.ot?'اضافه '+fmtS(o.ot):o.def?'کسر '+fmtS(o.def):''];
   cells.forEach((t,i)=>txt(t,cx[i],y+36,{size:23,col:i===5?(o.ot?'#047857':'#b91c1c'):col,al:'center'}));
   y+=54});
  pages.forEach((p,i)=>{const q=p.getContext('2d');q.direction='rtl';q.font=`400 22px ${F}`;q.fillStyle='#9ca3af';q.textAlign='center';q.fillText(`صفحه ${faS(i+1)} از ${faS(pages.length)}   •   تاریخ تهیه: ${faS(todayKey().replace(/-/g,'/'))}`,W/2,H-50)});
@@ -495,12 +583,12 @@ function makePdf(urls){
  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xr}\n%%EOF`);
  return new Blob(parts,{type:'application/pdf'});
 }
-const repName=()=>`attendance-${vm.y}-${pad(vm.m)}.pdf`;
+const repName=repFile;
 async function makeReportFile(){toast('در حال ساخت گزارش…');const pages=await buildReport();return{pages,blob:makePdf(pages)}}
 function downloadBlob(b,name){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 async function sendReport(){
  const{blob}=await makeReportFile(),f=new File([blob],repName(),{type:'application/pdf'});
- if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:`گزارش حضور و غیاب ${MN[vm.m-1]} ${vm.y}`})}catch{}}
+ if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:`گزارش حضور و غیاب ${repLabel()}`})}catch(e){if(e&&e.name!=='AbortError'){downloadBlob(blob,repName());toast('اشتراک‌گذاری ممکن نشد؛ فایل ذخیره شد')}}}
  else{downloadBlob(blob,repName());toast('اشتراک‌گذاری در این مرورگر ممکن نیست؛ فایل ذخیره شد')}
 }
 async function saveReport(){const{blob}=await makeReportFile();downloadBlob(blob,repName());toast('گزارش ذخیره شد')}
@@ -591,9 +679,9 @@ async function rmHol(x){if(!await confirmPin('حذف تعطیلی'))return;db.ho
 async function rmLogo(){if(!await confirmPin('حذف لوگو'))return;draft.logo='';markDirty();renderKeep()}
 function pickLogo(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),sc=Math.min(1,256/Math.max(im.width,im.height));c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);c.getContext('2d').drawImage(im,0,0,c.width,c.height);draft.logo=c.toDataURL('image/png');markDirty();renderKeep();toast('لوگو انتخاب شد؛ برای اعمال «ذخیره تغییرات» را بزنید')};im.src=r.result};r.readAsDataURL(f)}
 function pickSince(){
- const[y,m,d]=keyParts(draft.since),ty=todayJ()[0];
+ const[y,m,d]=keyParts(draft.since),ty=todayJ()[0],ys=[];for(let v=Math.min(ty-2,y);v<=Math.max(ty+1,y);v++)ys.push(v);
  openModal(`<h2>شروع محاسبه غیبت خودکار</h2><p class="mut">روزهای کاری قبل از این تاریخ، حتی اگر چیزی ثبت نشده باشد، غیبت حساب نمی‌شوند.</p>
- <div class="row"><select id="sy">${[ty-2,ty-1,ty,ty+1].map(v=>`<option value="${v}" ${v===y?'selected':''}>${faS(v)}</option>`).join('')}</select>
+ <div class="row"><select id="sy">${ys.map(v=>`<option value="${v}" ${v===y?'selected':''}>${faS(v)}</option>`).join('')}</select>
  <select id="sm">${MN.map((n,i)=>`<option value="${i+1}" ${i+1===m?'selected':''}>${n}</option>`).join('')}</select>
  <select id="sd">${Array.from({length:31},(_,i)=>`<option value="${i+1}" ${i+1===d?'selected':''}>${faS(i+1)}</option>`).join('')}</select></div>
  <button class="pri" style="width:100%;margin-top:16px" onclick="saveSince()">تأیید</button>`);
@@ -646,7 +734,7 @@ function showExit(where){
 async function importDb(el){
  const f=el.files[0];el.value='';if(!f)return;
  if(!await confirmPin('جایگزینی همه داده‌ها با فایل پشتیبان'))return;
- const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.rec||!d.s)throw 0;localStorage.setItem(KEY,JSON.stringify(d));load();render();toast('بازیابی شد')}catch{toast('فایل پشتیبان معتبر نیست')}};r.readAsText(f)}
+ const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.rec||!d.s)throw 0;localStorage.setItem(KEY,JSON.stringify(d));load();draft=null;dirty=false;render();toast('بازیابی شد')}catch{toast('فایل پشتیبان معتبر نیست')}};r.readAsText(f)}
 async function wipe(){if(!await confirmPin('پاک کردن همه اطلاعات'))return;if(confirm('همه اطلاعات پاک شود؟ این کار برگشت‌پذیر نیست.')){localStorage.removeItem(KEY);try{indexedDB.deleteDatabase('att_handles')}catch{}location.reload()}}
 let dip=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e});
 function installApp(){
